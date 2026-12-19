@@ -112,16 +112,13 @@ label{display:block;font-size:14px;color:var(--mut);margin:10px 0 4px}
 #lyCur{font-size:24px;font-weight:500;line-height:1.25}
 #lyCur span.done{color:var(--acc)}#lyCur span.now{color:var(--warn);text-decoration:underline}
 #lyNext{color:var(--mut);font-size:17px;margin-top:4px}
-.ctrl{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px}
+.ctrl{display:grid;grid-template-columns:2fr 1fr;gap:8px}
 .ctrl button{min-height:54px;font-size:18px}
 #res{display:none}
 .big{font-size:64px;font-weight:700;line-height:1}
 .prow{display:grid;grid-template-columns:minmax(0,1fr) 52px auto;gap:8px;align-items:center;margin:6px 0}
 .prow .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .prow button{min-height:36px;padding:0 10px;font-size:14px}
-#car{display:none;position:fixed;inset:0;z-index:50;background:#000;color:#fff;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:24px;text-align:center}
-#car.on{display:flex}
-#car button{min-height:120px;width:min(80vw,360px);font-size:28px;background:var(--acc);color:#000;border-radius:24px}
 #toast{position:fixed;left:50%;top:16px;transform:translateX(-50%);background:var(--warn);color:#1b1530;padding:8px 16px;border-radius:99px;font-weight:700;display:none;z-index:60}
 </style>
 <section class="view" id="v-spev">
@@ -144,12 +141,11 @@ label{display:block;font-size:14px;color:var(--mut);margin:10px 0 4px}
   <div class="ctrl">
     <button class="pri" id="bPlay" disabled>Spievať</button>
     <button id="bRestart" disabled>Odznova</button>
-    <button id="bCar" disabled>Auto</button>
   </div>
   <p id="pMsg" class="small mut"></p>
   <div id="res" class="card"></div>
 </section>
-<div id="car"><p style="font-size:22px;margin:0">Nahrávam. Sleduj cestu, nie mobil.</p><button id="carStop">Stop</button><p class="small" style="color:#aaa">Nechaj obrazovku zapnutú. V aute je hodnotenie menej presné – mikrofón počuje aj reproduktory.</p></div>
+
 <div id="toast"></div>
 
 <!-- ============ CVICENIA ============ -->
@@ -189,7 +185,6 @@ input[type=checkbox]{width:24px;height:24px}
     <div class="set"><span>Oneskorenie mikrofónu: <b id="sLatV"></b> ms<br><span class="small mut">Ak sa tvoja čiara stále kreslí neskoro za notami, zvýš. Bluetooth slúchadlá: 200–300.</span></span><input type="range" id="sLat" min="0" max="400" step="10"></div>
     <div class="set"><span>Tolerancia</span><select id="sTol"><option value="60">Začiatočník ±60 c</option><option value="45">Mierne ±45 c</option><option value="30">Pokročilý ±30 c</option></select></div>
     <div class="set"><span>Uznať tón aj v inej oktáve<br><span class="small mut">Keď spievaš o oktávu nižšie/vyššie ako interpret.</span></span><input type="checkbox" id="sFold"></div>
-    <div class="set"><span>Spievam bez slúchadiel<br><span class="small mut">Zapne potlačenie ozveny. Hodnotenie bude menej presné.</span></span><input type="checkbox" id="sNoHp"></div>
     <div class="set"><span>Citlivosť mikrofónu</span><input type="range" id="sGate" min="1" max="10" step="1"></div>
     <div class="set"><span>Preskočiť úvod a záver piesne</span><input type="checkbox" id="sSkip"></div>
   </div>
@@ -691,7 +686,7 @@ async function ensureMic(){
   if(mic&&mic.getAudioTracks().some(t=>t.readyState==='live'))return;
   if(!navigator.mediaDevices?.getUserMedia)throw new Error('Prehliadač tu nepustí mikrofón. Appka musí bežať cez https.');
   setSession('play-and-record');
-  mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:settings.noHp,noiseSuppression:false,autoGainControl:false}});
+  mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:false,autoGainControl:false}});
   const src=actx.createMediaStreamSource(mic);an=actx.createAnalyser();an.fftSize=2048;src.connect(an);
   abuf=new Float32Array(2048);yin=makeYin(actx.sampleRate);
   setSession('play-and-record'); // re-apply after capture starts: nudges iOS back to the loudspeaker
@@ -722,11 +717,10 @@ async function loadSong(id){
 }
 function setupPlayer(){
   $('pTitle').textContent=S.title;$('pOpts').style.display=S.type==='song'?'flex':'none';
-  ['bPlay','bRestart','bCar'].forEach(k=>$(k).disabled=false);
-  $('bCar').style.display=S.type==='song'?'':'none';
+  ['bPlay','bRestart'].forEach(k=>$(k).disabled=false);
   $('bPlay').textContent=S.type==='range'?'Začať test':'Spievať';
   $('res').style.display='none';$('oLoop').classList.remove('act');
-  $('pMsg').textContent=S.type==='song'?(S.song.approx?'Text je rozložený na noty automaticky, nemusí sedieť presne. ':'')+'Najlepšie so slúchadlami: hudba z reproduktora sa mieša do mikrofónu.':S.help||'';
+  $('pMsg').textContent=S.type==='song'?(S.song.approx?'Text je rozložený na noty automaticky, nemusí sedieť presne. ':'')+'Hudbu pusť skôr potichšie a mobil drž bližšie k ústam ako k reproduktoru.':S.help||'';
   $('fbT').textContent=$('fbU').textContent=$('fbDir').textContent='–';
   S.phShown=-2;updateLyrics(S.type==='song'?Math.max(0,S.first-1):0);drawIdle();
 }
@@ -775,7 +769,7 @@ function stopSession(silent){
   (S.oscs||[]).forEach(o=>{try{o.stop()}catch(e){}});
   if(rec&&rec.state!=='inactive')try{rec.stop()}catch(e){}
   try{wake?.release()}catch(e){}wake=null;
-  S.playing=false;$('car').classList.remove('on');
+  S.playing=false;
   if(!silent)$('bPlay').textContent='Spievať';
 }
 
@@ -795,7 +789,7 @@ function tick(){
   const tv=clock()-latSec();
   const m=detect();
   process(tv,m);
-  if(!$('car').classList.contains('on')){draw(tv);updateLyrics(tv)}
+  draw(tv);updateLyrics(tv);
   if(S.type==='song'&&tv>S.last+(settings.skip?1.5:1e9))return finish();
   if(S.type==='ex'&&tv>S.last+0.8)return finish();
   if(S.type==='range'&&tv>S.dur)return finish();
@@ -1022,8 +1016,6 @@ function practicePhrase(p){
 // ---------- player controls ----------
 $('bPlay').onclick=startSession;
 $('bRestart').onclick=()=>{if(!S)return;stopSession();const o=S;S=newSession({type:o.type,title:o.title,song:o.song,notes:o.notes,shift:o.shift,help:o.help,exId:o.exId,dur:o.dur});S.phShown=-2;$('res').style.display='none';$('oLoop').classList.remove('act');startSession()};
-$('bCar').onclick=async()=>{if(!S)return;if(!S.playing)await startSession();if(S.playing)$('car').classList.add('on')};
-$('carStop').onclick=()=>finish();
 $('oRate').onchange=()=>{if(au)au.playbackRate=+$('oRate').value};
 $('oVol').onchange=()=>{settings.vol=+$('oVol').value;if(master)master.gain.value=settings.vol;saveSettings()};
 $('oOct').onchange=()=>{if(!S||S.type!=='song')return;const v=$('oOct').value;S.song.shift=v==='auto'?null:+v;S.shift=shiftFor(S.song);
@@ -1092,12 +1084,11 @@ function renderProgress(){
   const ent=Object.entries(profile.pitch).map(([m,o])=>({m:+m,...o})).sort((a,b)=>b.m-a.m);
   $('notesBars').innerHTML=ent.length?ent.map(e=>`<div class="nrow"><span>${noteName(e.m)}</span><div class="nbar"><i style="width:${Math.round(e.v*100)}%;background:${e.v>=.6?'var(--good)':e.v>=.35?'var(--warn)':'var(--bad)'}"></i></div><span class="small mut">${e.n}×</span></div>`).join(''):'<p class="mut small">Zatiaľ žiadne dáta – zaspievaj pieseň alebo cvičenie.</p>';
   $('hist').innerHTML=takes.slice(-15).reverse().map(t=>`<div class="hrow"><span class="mut">${new Date(t.d).toLocaleDateString('sk-SK',{day:'numeric',month:'numeric'})}</span><span>${esc(t.title)}${t.full===false&&t.kind==='song'?' <span class="mut">(časť)</span>':''}</span><b>${pct(t.score)}</b></div>`).join('')||'<p class="mut small">Prázdne.</p>';
-  $('sLat').value=settings.lat;$('sLatV').textContent=settings.lat;$('sTol').value=String(settings.tol);$('sFold').checked=settings.fold;$('sNoHp').checked=settings.noHp;$('sGate').value=settings.gate;$('sSkip').checked=settings.skip;
+  $('sLat').value=settings.lat;$('sLatV').textContent=settings.lat;$('sTol').value=String(settings.tol);$('sFold').checked=settings.fold;$('sGate').value=settings.gate;$('sSkip').checked=settings.skip;
 }
 $('sLat').oninput=e=>{settings.lat=+e.target.value;$('sLatV').textContent=settings.lat;saveSettings()};
 $('sTol').onchange=e=>{settings.tol=+e.target.value;saveSettings()};
 $('sFold').onchange=e=>{settings.fold=e.target.checked;saveSettings()};
-$('sNoHp').onchange=e=>{settings.noHp=e.target.checked;dropMic();saveSettings()};
 $('sGate').oninput=e=>{settings.gate=+e.target.value;saveSettings()};
 $('sSkip').onchange=e=>{settings.skip=e.target.checked;saveSettings()};
 $('bExp').onclick=()=>{
