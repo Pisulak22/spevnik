@@ -519,7 +519,7 @@ const DB={db:null,
   all(s){return this.req(s,'readonly',o=>o.getAll())}
 };
 let songs=[],profile=newProfile(),takes=[];
-const APP_VERSION='19.12. – verzia 8';
+const APP_VERSION='19.12. – verzia 9';
 let settings={lat:120,tol:60,fold:true,noHp:false,gate:6,skip:true,vol:3};
 let storageOK=true;
 const saveKV=(k,v)=>DB.put('kv',k,v).catch(()=>banner('Ukladanie zlyhalo – pokrok sa neuloží.'));
@@ -529,7 +529,9 @@ function banner(t){const b=$('banner');b.textContent=t;b.style.display='block'}
 let toastT;function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>e.style.display='none',2200)}
 
 // ---------- routing ----------
+function stopPreviews(){document.querySelectorAll('#res audio').forEach(a=>{try{a.pause()}catch(e){}})}
 function show(v){
+  stopPreviews();
   if(!['piesne','spev','cvicenia','pokrok'].includes(v))v='piesne';
   document.querySelectorAll('.view').forEach(e=>e.classList.toggle('on',e.id==='v-'+v));
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
@@ -706,7 +708,7 @@ function newSession(o){
 }
 async function loadSong(id){
   const s=songs.find(x=>x.id===id);if(!s)return;
-  stopSession(true);
+  stopPreviews();stopSession(true);
   let a;try{a=await DB.get('audio',id)}catch(e){}
   if(!a){toast('Nahrávka chýba – pridaj pieseň znova');return}
   if(auURL)URL.revokeObjectURL(auURL);
@@ -738,6 +740,7 @@ function clock(){
 const latSec=()=>settings.lat/1000*(S.type==='song'?au.playbackRate:1);
 async function startSession(){
   if(!S)return;
+  stopPreviews();
   if(S.playing){finish();return}
   $('pMsg').textContent='';
   try{await ensureAudio();await ensureMic()}
@@ -1065,7 +1068,7 @@ function renderEx(){
 }
 function startExercise(i){
   const e=exCache[i];if(!e)return;const o=e.mk();
-  stopSession(true);
+  stopPreviews();stopSession(true);
   S=newSession({...o,title:e.title,help:o.help||'Prerušovaný obdĺžnik = počúvaj. Plný = spievaj ty.'});
   if(o.type==='range'){S.hist={};S.lo=36;S.hi=84;S.last=o.dur}
   setupPlayer();go('spev');
