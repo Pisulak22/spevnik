@@ -567,11 +567,11 @@ function renderSongs(){
   const list=songs.map(s=>({s,d:difficulty(s.notes,cr,shiftFor(s))})).sort((a,b)=>(a.d?.score??99)-(b.d?.score??99));
   $('songList').innerHTML=list.map(({s,d})=>`<div class="card song">
     <div><b>${esc(s.title)}</b>${s.artist?` <span class="mut small">${esc(s.artist)}</span>`:''}
-      <div class="chips" style="margin-top:4px">${d?`<span class="chip">Náročnosť ${String(d.score).replace('.',',')}</span><span class="chip">${noteName(d.lo+12*shiftFor(s))}–${noteName(d.hi+12*shiftFor(s))}</span>`:''}<span class="chip">${s.takes?'Najlepšie '+pct(s.best||0):'Nespievaná'}</span>${s.notes.some(n=>n.txt.trim())?(s.approx?'<span class="chip">text približne</span>':''):'<span class="chip" style="background:var(--warn);color:#1b1530">bez textu</span>'}</div>
+      <div class="chips" style="margin-top:4px">${d?`<span class="chip">Náročnosť ${String(d.score).replace('.',',')}</span><span class="chip">${noteName(d.lo+12*shiftFor(s))}–${noteName(d.hi+12*shiftFor(s))}</span>`:''}<span class="chip">${s.takes?'Najlepšie '+pct(s.best||0):'Nespievaná'}</span>${s.notes.some(n=>n.txt.trim())?(s.aligned?'<span class="chip">text zladený</span>':s.approx?'<span class="chip">text približne</span>':''):'<span class="chip" style="background:var(--warn);color:#1b1530">bez textu</span>'}</div>
       ${d?`<div class="dbar"><i style="width:${d.score*10}%"></i></div>`:''}
     </div>
     <div class="row" style="flex-direction:column;align-items:stretch"><button class="pri" data-sing="${esc(s.id)}">Spievať</button><button class="ghost" data-lyr="${esc(s.id)}">Text</button><button class="ghost" data-del="${esc(s.id)}">Zmazať</button></div>
-    <div class="lyrEd" id="ly-${esc(s.id)}" hidden style="grid-column:1/-1"><label for="lyt-${esc(s.id)}">Vlož text piesne, každý verš na nový riadok</label><textarea id="lyt-${esc(s.id)}" rows="8"></textarea><p class="small mut">Text sa rozloží na noty podľa veršov. Ak verše nesedia, skús riadky spojiť alebo rozdeliť.</p><button class="pri" data-lysave="${esc(s.id)}">Uložiť text</button></div>
+    <div class="lyrEd" id="ly-${esc(s.id)}" hidden style="grid-column:1/-1"><label for="lyt-${esc(s.id)}">Vlož text piesne, každý verš na nový riadok</label><textarea id="lyt-${esc(s.id)}" rows="8"></textarea><p class="small mut">${s.aligned?'Text je presne zladený so spevom od Clauda. Ak ho tu zmeníš a uložíš, zladenie sa stratí.':'Text sa rozloží na noty podľa veršov. Ak verše nesedia, skús riadky spojiť alebo rozdeliť.'}</p><button class="pri" data-lysave="${esc(s.id)}">Uložiť text</button></div>
   </div>`).join('')||`<div class="card"><h3>Zatiaľ tu nič nie je</h3><p class="mut">Pridaj prvú pieseň: nahrávku a súbor s notami, ktorý už máš.</p></div>`;
   $('impBox').open=!songs.length;
 }
@@ -589,7 +589,7 @@ document.addEventListener('click',async e=>{
     if(!box.hidden){const ta=$('lyt-'+s.id);if(s.lyrics){ta.value=s.lyrics;ta.focus();return}const byP={};s.notes.forEach(n=>{byP[n.p]=(byP[n.p]||'')+n.txt});ta.value=Object.keys(byP).sort((a,b)=>a-b).map(k=>disp(byP[k]).trim()).filter(Boolean).join('\n');ta.focus()}return}
   const lsv=e.target.closest('[data-lysave]');
   if(lsv){const s=songs.find(x=>x.id===lsv.dataset.lysave);const txt=$('lyt-'+s.id).value;
-    if(txt.trim()){distributeLyrics(s.notes,txt);s.approx=true;s.lyrics=txt}else{s.notes.forEach(n=>n.txt='');s.lyrics=''}
+    if(txt.trim()){distributeLyrics(s.notes,txt);s.approx=true;s.aligned=false;s.lyrics=txt}else{s.notes.forEach(n=>n.txt='');s.lyrics=''}
     try{await DB.put('songs',s.id,s);toast('Text uložený')}catch(err){toast('Uloženie zlyhalo')}
     if(S&&S.song&&S.song.id===s.id)S.phShown=-2;
     renderSongs();return}
@@ -638,11 +638,11 @@ $('impPack').onchange=async e=>{
     const bin=atob(d.audio.b64),ab=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)ab[i]=bin.charCodeAt(i);
     const old=songs.find(x=>x.title===(d.title||'Bez názvu'));
     const id=old?old.id:Date.now().toString(36);
-    const song={id,title:d.title||'Bez názvu',artist:d.artist||'',notes:d.notes.map(n=>({t:+n.t,d:+n.d,m:+n.m,kind:n.kind||'n',txt:String(n.txt||''),p:+n.p||0})),approx:false,shift:null,offset:0,best:0,takes:0,created:Date.now()};
+    const song={id,title:d.title||'Bez názvu',artist:d.artist||'',notes:d.notes.map(n=>({t:+n.t,d:+n.d,m:+n.m,kind:n.kind||'n',txt:String(n.txt||''),p:+n.p||0})),approx:false,aligned:!!d.aligned,lyrics:d.lyrics?String(d.lyrics):'',shift:null,offset:0,best:0,takes:0,created:Date.now()};
     if(old){
       let lyr=old.lyrics;
       if(!lyr&&old.notes.some(n=>n.txt.trim())){const byP={};old.notes.forEach(n=>{byP[n.p]=(byP[n.p]||'')+n.txt});lyr=Object.keys(byP).sort((a,b)=>a-b).map(k=>disp(byP[k]).trim()).filter(Boolean).join('\n')}
-      if(lyr){distributeLyrics(song.notes,lyr);song.lyrics=lyr;song.approx=true}
+      if(lyr&&!song.notes.some(n=>n.txt.trim())){distributeLyrics(song.notes,lyr);song.lyrics=lyr;song.approx=true}
       Object.assign(song,{best:old.best||0,takes:old.takes||0,shift:old.shift??null,created:old.created});
       songs=songs.filter(x=>x.id!==id);
     }
