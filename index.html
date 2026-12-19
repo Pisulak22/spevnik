@@ -519,7 +519,7 @@ const DB={db:null,
   all(s){return this.req(s,'readonly',o=>o.getAll())}
 };
 let songs=[],profile=newProfile(),takes=[];
-const APP_VERSION='19.12. – verzia 9';
+const APP_VERSION='19.12. – verzia 10';
 let settings={lat:120,tol:60,fold:true,noHp:false,gate:6,skip:true,vol:3};
 let storageOK=true;
 const saveKV=(k,v)=>DB.put('kv',k,v).catch(()=>banner('Ukladanie zlyhalo – pokrok sa neuloží.'));
@@ -690,7 +690,7 @@ async function ensureMic(){
   if(mic&&mic.getAudioTracks().some(t=>t.readyState==='live'))return;
   if(!navigator.mediaDevices?.getUserMedia)throw new Error('Prehliadač tu nepustí mikrofón. Appka musí bežať cez https.');
   setSession('play-and-record');
-  mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:false,autoGainControl:false}});
+  mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
   const src=actx.createMediaStreamSource(mic);an=actx.createAnalyser();an.fftSize=2048;src.connect(an);
   abuf=new Float32Array(2048);yin=makeYin(actx.sampleRate);
   setSession('play-and-record'); // re-apply after capture starts: nudges iOS back to the loudspeaker
