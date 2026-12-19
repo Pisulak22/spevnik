@@ -422,6 +422,31 @@ function makeYin(sr){
     return {f:sr2/t,rms,c:1-df[found]};
   };
 }
+// Voice tracker: high-pass filter (cuts bass from the speaker), strict YIN confidence,
+// octave correction and a continuity rule so stray notes from the music don't make the line jump.
+function makeTracker(sr,opt){
+  opt=opt||{};const minC=opt.minC??0.82,jump=opt.jump??2.5,need=opt.need??4,hold=opt.hold??150;
+  const yin=makeYin(sr),tmp=new Float32Array(2048);
+  const w0=2*Math.PI*(opt.hp??95)/sr,al=Math.sin(w0)/(2*Math.SQRT1_2),cs=Math.cos(w0),a0=1+al;
+  const b0=(1+cs)/2/a0,b1=-(1+cs)/a0,b2=b0,a1=-2*cs/a0,a2=(1-al)/a0;
+  let hist=[],cur=null,cand=null,candN=0,lastT=-1e9;
+  return function(buf,gate,tms){
+    let x1=0,x2=0,y1=0,y2=0;
+    for(let i=0;i<2048;i++){const x=buf[i],y=b0*x+b1*x1+b2*x2-a1*y1-a2*y2;x2=x1;x1=x;y2=y1;y1=y;tmp[i]=y}
+    const r=yin(tmp,gate);
+    if(tms-lastT>hold){cur=null;hist=[];cand=null;candN=0}
+    if(!(r.f>60&&r.f<1300&&r.c>=minC))return null;
+    let m=hz2midi(r.f);
+    if(cur!=null){const k=Math.round((m-cur)/12);if(k&&Math.abs(m-12*k-cur)<1.5)m-=12*k}
+    if(cur!=null&&Math.abs(m-cur)>jump){
+      if(cand!=null&&Math.abs(m-cand)<=1)candN++;else{cand=m;candN=1}
+      if(candN<need)return null;
+      hist=[];cand=null;candN=0;
+    }
+    hist.push(m);if(hist.length>5)hist.shift();
+    const a=hist.slice().sort((p,q)=>p-q);cur=a[a.length>>1];lastT=tms;return cur;
+  };
+}
 function centsOff(user,target,fold){let d=(user-target)*100;if(fold)d=((d%1200)+1800)%1200-600;return d}
 
 // ---- stats / learning ----
@@ -519,7 +544,7 @@ const DB={db:null,
   all(s){return this.req(s,'readonly',o=>o.getAll())}
 };
 let songs=[],profile=newProfile(),takes=[];
-const APP_VERSION='19.12. – verzia 10';
+const APP_VERSION='19.12. – verzia 11';
 let settings={lat:120,tol:60,fold:true,noHp:false,gate:6,skip:true,vol:3};
 let storageOK=true;
 const saveKV=(k,v)=>DB.put('kv',k,v).catch(()=>banner('Ukladanie zlyhalo – pokrok sa neuloží.'));
@@ -780,6 +805,8 @@ function stopSession(silent){
 
 function detect(){
   an.getFloatTimeDomainData(abuf);
+  if(!S.tr)S.tr=makeTracker(actx.sampleRate);
+  return S.tr(abuf,gateVal(),performance.now());
   const r=yin(abuf,gateVal());
   if(r.f>60&&r.f<1300&&r.c>0.5){
     let m=hz2midi(r.f);
