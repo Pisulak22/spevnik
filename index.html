@@ -102,8 +102,8 @@ label{display:block;font-size:14px;color:var(--mut);margin:10px 0 4px}
 .opts select{width:auto;min-height:40px;padding:4px 8px;font-size:15px}
 .opts button{min-height:40px;padding:0 12px;font-size:15px}
 .opts button.act{background:var(--warn);color:#1b1530}
-#cv{width:100%;height:42vh;min-height:220px;background:#120d24;border-radius:14px;display:block;touch-action:pan-y}
-.fb{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;text-align:center}
+#cv{width:100%;height:50vh;min-height:220px;background:#120d24;border-radius:14px;display:block;touch-action:pan-y}
+.fb[hidden]{display:none!important}.fb{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;text-align:center}
 .fb div{background:var(--s1);border-radius:12px;padding:6px 4px}
 .fb small{display:block;color:var(--mut);font-size:13px}
 .fb b{font-size:22px}
@@ -134,7 +134,7 @@ label{display:block;font-size:14px;color:var(--mut);margin:10px 0 4px}
     <button id="oLate" aria-label="Noty neskôr">Noty +0,1 s</button>
   </div>
   <canvas id="cv"></canvas>
-  <div class="fb">
+  <div class="fb" hidden>
     <div><small>Cieľ</small><b id="fbT">–</b></div>
     <div><small>Ty</small><b id="fbU">–</b></div>
     <div><small>Smer</small><b id="fbDir">–</b></div>
@@ -337,20 +337,34 @@ function gapPhrases(notes,thr){
   });
   return p+1;
 }
+function syllabify(w){
+  const ch=[...w],isV=c=>/[aeiouyàáâäèéêëìíîïòóôöùúûüýěů]/i.test(c),gr=[];
+  for(let j=0;j<ch.length;){if(isV(ch[j])){let k=j;while(k+1<ch.length&&isV(ch[k+1]))k++;gr.push([j,k]);j=k+1}else j++}
+  if(gr.length<2)return [w];
+  const cuts=[];
+  for(let g=0;g<gr.length-1;g++){
+    const a=gr[g][1]+1,b=gr[g+1][0],cl=ch.slice(a,b).join('').toLowerCase().replace(/[^a-zščťžďňľĺŕ]/g,'');
+    cuts.push(cl.length<=1||(cl.length===2&&/^(s[bcdfgklmnpqrtv]|[bcdfgptv][lr]|ch|gh|gn|qu)$/.test(cl))?a:a+1);
+  }
+  const out=[];let pv=0;for(const c of cuts){out.push(ch.slice(pv,c).join(''));pv=c}out.push(ch.slice(pv).join(''));
+  return out.filter(Boolean);
+}
 function distributeLyrics(notes,text){
   const lines=(text||'').split(/\n/).map(s=>s.trim()).filter(Boolean);
   if(!lines.length||!notes.length)return false;
   notes.forEach(n=>n.txt='');
-    let bestT=0.6,bd=1e9,bc=0;
-    for(const thr of [2,1.5,1.2,1,.8,.65,.5,.4,.32,.25,.2,.15]){const c=gapPhrases(notes,thr);const dd=Math.abs(c-lines.length);if(dd<bd||(dd===bd&&c>bc)){bd=dd;bc=c;bestT=thr}}
-    const np=gapPhrases(notes,bestT),L=lines.length,K=Math.min(np,L);
-    const groups=Array.from({length:np},()=>[]);notes.forEach(n=>groups[n.p].push(n));
-    for(let s=0;s<K;s++){
-      const g=groups.slice(Math.floor(s*np/K),Math.floor((s+1)*np/K)).flat();
-      const w=lines.slice(Math.floor(s*L/K),Math.floor((s+1)*L/K)).join(' ').split(/\s+/);
-      g.forEach(n=>n.p=s);
-      w.forEach((word,k)=>{const idx=Math.min(g.length-1,Math.floor(k*g.length/w.length));const nt=g[idx];nt.txt+=(nt.txt||idx>0?' ':'')+word});
-    }
+  let bestT=0.6,bd=1e9,bc=0;
+  for(const thr of [2,1.5,1.2,1,.8,.65,.5,.4,.32,.25,.2,.15]){const c=gapPhrases(notes,thr);const dd=Math.abs(c-lines.length);if(dd<bd||(dd===bd&&c>bc)){bd=dd;bc=c;bestT=thr}}
+  const np=gapPhrases(notes,bestT),L=lines.length,K=Math.min(np,L);
+  const groups=Array.from({length:np},()=>[]);notes.forEach(n=>groups[n.p].push(n));
+  for(let s=0;s<K;s++){
+    const g=groups.slice(Math.floor(s*np/K),Math.floor((s+1)*np/K)).flat();
+    const units=[];
+    lines.slice(Math.floor(s*L/K),Math.floor((s+1)*L/K)).join(' ').split(/\s+/).filter(Boolean)
+      .forEach(word=>syllabify(word).forEach((sy,k)=>units.push((k===0?' ':'')+sy)));
+    g.forEach(n=>n.p=s);
+    units.forEach((u,k)=>{const idx=Math.min(g.length-1,Math.floor(k*g.length/units.length));g[idx].txt+=u});
+  }
   return true;
 }
 function buildFromMidi(midi,ti,pasted){
@@ -540,7 +554,7 @@ function renderSongs(){
   const list=songs.map(s=>({s,d:difficulty(s.notes,cr,shiftFor(s))})).sort((a,b)=>(a.d?.score??99)-(b.d?.score??99));
   $('songList').innerHTML=list.map(({s,d})=>`<div class="card song">
     <div><b>${esc(s.title)}</b>${s.artist?` <span class="mut small">${esc(s.artist)}</span>`:''}
-      <div class="chips" style="margin-top:4px">${d?`<span class="chip">Náročnosť ${String(d.score).replace('.',',')}</span><span class="chip">${noteName(d.lo+12*shiftFor(s))}–${noteName(d.hi+12*shiftFor(s))}</span>`:''}<span class="chip">${s.takes?'Najlepšie '+pct(s.best||0):'Nespievaná'}</span>${s.approx?'<span class="chip">text približne</span>':''}</div>
+      <div class="chips" style="margin-top:4px">${d?`<span class="chip">Náročnosť ${String(d.score).replace('.',',')}</span><span class="chip">${noteName(d.lo+12*shiftFor(s))}–${noteName(d.hi+12*shiftFor(s))}</span>`:''}<span class="chip">${s.takes?'Najlepšie '+pct(s.best||0):'Nespievaná'}</span>${s.notes.some(n=>n.txt.trim())?(s.approx?'<span class="chip">text približne</span>':''):'<span class="chip" style="background:var(--warn);color:#1b1530">bez textu</span>'}</div>
       ${d?`<div class="dbar"><i style="width:${d.score*10}%"></i></div>`:''}
     </div>
     <div class="row" style="flex-direction:column;align-items:stretch"><button class="pri" data-sing="${esc(s.id)}">Spievať</button><button class="ghost" data-lyr="${esc(s.id)}">Text</button><button class="ghost" data-del="${esc(s.id)}">Zmazať</button></div>
@@ -818,7 +832,7 @@ function draw(tv){
     cx.fillRect(0,y(m),W,Math.max(1,dpr*(isC?1.2:.6)));
     if(isC||m===Math.ceil(S.lo)+1){cx.fillStyle='rgba(180,171,217,.7)';cx.fillText(noteName(m),4*dpr,y(m)-rowH/2)}
   }
-  const t0=tv-x0/pps,t1=tv+(W-x0)/pps;
+  const t0=tv-x0/pps,t1=tv+(W-x0)/pps;const rowEnd=[-1e9,-1e9];
   S.notes.forEach((n,i)=>{
     if(n.t+n.d<t0||n.t>t1)return;
     const sh=n.kind==='ref'?0:S.shift,m=n.m+12*sh;
@@ -830,6 +844,10 @@ function draw(tv){
     else if(n.t<=tv)col='#ff6b4a';
     cx.fillStyle=col;rr(xa,yy,Math.max(3,xb-xa-2*dpr),hh,Math.min(hh/2,6*dpr));cx.fill();
     if(n.kind==='g'){cx.strokeStyle='#ffc24d';cx.lineWidth=2*dpr;cx.stroke()}
+    const w=disp(n.txt).trim();
+    if(w&&xa<W){cx.font=`600 ${15*dpr}px Rubik,system-ui,sans-serif`;cx.textBaseline='bottom';cx.fillStyle=n.t<=tv&&n.t+n.d>=tv?'#ffc24d':'#f4f1ff';
+      const tw=cx.measureText(w).width,row=xa>=rowEnd[0]+4*dpr?0:1;rowEnd[row]=xa+tw;
+      cx.fillText(w,xa,yy-3*dpr-row*17*dpr);cx.textBaseline='middle';cx.font=`${11*dpr}px Rubik,system-ui,sans-serif`}
   });
   cx.fillStyle='rgba(255,255,255,.55)';cx.fillRect(x0-dpr,0,2*dpr,H);
   // user trace
@@ -844,7 +862,9 @@ function draw(tv){
     if(prev&&p.t-prev.t<0.12){cx.strokeStyle=p.hit?'#3ddc97':p.hit===false?'#ffc24d':'#f4f1ff';cx.beginPath();cx.moveTo(prev.x,prev.y);cx.lineTo(px,py);cx.stroke()}
     prev={x:px,y:py,t:p.t};
   }
-  if(prev){cx.fillStyle='#fff';cx.beginPath();cx.arc(prev.x,prev.y,5*dpr,0,7);cx.fill()}
+  if(prev){cx.fillStyle='#fff';cx.beginPath();cx.arc(prev.x,prev.y,5*dpr,0,7);cx.fill();
+    const lp=S.trace[S.trace.length-1];
+    if(lp&&lp.m!=null&&lp.hit===false&&S.cur&&scored(S.cur)){const up=S.lastC<0;cx.fillStyle='#ffc24d';cx.font=`700 ${18*dpr}px system-ui,sans-serif`;cx.textBaseline='middle';cx.fillText(up?'▲':'▼',prev.x+9*dpr,prev.y+(up?-10:10)*dpr)}}
 }
 function rr(x,y,w,h,r){cx.beginPath();cx.moveTo(x+r,y);cx.arcTo(x+w,y,x+w,y+h,r);cx.arcTo(x+w,y+h,x,y+h,r);cx.arcTo(x,y+h,x,y,r);cx.arcTo(x,y,x+w,y,r);cx.closePath()}
 
@@ -866,10 +886,14 @@ function updateLyrics(tv){
     S.phShown=p;
     const cur=N.map((n,i)=>[n,i]).filter(([n])=>n.p===p);
     const hasTxt=N.some(n=>n.txt.trim());
-    $('lyCur').innerHTML=hasTxt?cur.map(([n,i])=>`<span data-i="${i}">${esc(disp(n.txt))}</span>`).join(''):cur.map(([n,i])=>`<span data-i="${i}">${noteName(n.m+12*(n.kind==='ref'?0:S.shift))} </span>`).join('');
-    const nx=N.filter(n=>n.p===p+1);
-    $('lyNext').textContent=hasTxt?disp(nx.map(n=>n.txt).join('')):nx.length?nx.map(n=>noteName(n.m+12*(n.kind==='ref'?0:S.shift))).join(' '):'';
-    if(S.type==='ex'&&cur[0])$('lyCur').insertAdjacentHTML('afterbegin',`<small class="mut" style="display:block;font-size:14px">${cur[0][0].kind==='ref'?'Počúvaj:':'Teraz ty:'}</small>`);
+    if(hasTxt){
+      $('lyCur').innerHTML=cur.map(([n,i])=>`<span data-i="${i}">${esc(disp(n.txt))}</span>`).join('');
+      $('lyNext').textContent=disp(N.filter(n=>n.p===p+1).map(n=>n.txt).join(''));
+    }else if(S.type==='song'){
+      $('lyCur').innerHTML='<span class="mut" style="font-size:17px">Táto pieseň zatiaľ nemá text.</span>';
+      $('lyNext').textContent='Pridaj ho v Piesne → Text a slová sa ukážu nad notami.';
+    }else{$('lyCur').innerHTML='';$('lyNext').textContent=''}
+    if(S.type==='ex'&&cur[0])$('lyCur').insertAdjacentHTML('afterbegin',`<small class="mut" style="display:block;font-size:14px">${cur[0][0].kind==='ref'?'Počúvaj':'Teraz ty – zaspievaj to isté'}</small>`);
   }
   for(const sp of $('lyCur').querySelectorAll('span[data-i]')){const n=N[+sp.dataset.i];sp.className=n.t+n.d<tv?'done':n.t<=tv?'now':''}
 }
