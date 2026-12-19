@@ -349,22 +349,35 @@ function syllabify(w){
   const out=[];let pv=0;for(const c of cuts){out.push(ch.slice(pv,c).join(''));pv=c}out.push(ch.slice(pv).join(''));
   return out.filter(Boolean);
 }
+function lineUnits(line){const u=[];line.split(/\s+/).filter(Boolean).forEach(w=>syllabify(w).forEach((sy,k)=>u.push((k===0?' ':'')+sy)));return u}
+function spread(g,units){units.forEach((u,k)=>{const idx=Math.min(g.length-1,Math.floor(k*g.length/units.length));g[idx].txt+=u})}
 function distributeLyrics(notes,text){
   const lines=(text||'').split(/\n/).map(s=>s.trim()).filter(Boolean);
   if(!lines.length||!notes.length)return false;
   notes.forEach(n=>n.txt='');
-  let bestT=0.6,bd=1e9,bc=0;
-  for(const thr of [2,1.5,1.2,1,.8,.65,.5,.4,.32,.25,.2,.15]){const c=gapPhrases(notes,thr);const dd=Math.abs(c-lines.length);if(dd<bd||(dd===bd&&c>bc)){bd=dd;bc=c;bestT=thr}}
-  const np=gapPhrases(notes,bestT),L=lines.length,K=Math.min(np,L);
-  const groups=Array.from({length:np},()=>[]);notes.forEach(n=>groups[n.p].push(n));
-  for(let s=0;s<K;s++){
-    const g=groups.slice(Math.floor(s*np/K),Math.floor((s+1)*np/K)).flat();
-    const units=[];
-    lines.slice(Math.floor(s*L/K),Math.floor((s+1)*L/K)).join(' ').split(/\s+/).filter(Boolean)
-      .forEach(word=>syllabify(word).forEach((sy,k)=>units.push((k===0?' ':'')+sy)));
-    g.forEach(n=>n.p=s);
-    units.forEach((u,k)=>{const idx=Math.min(g.length-1,Math.floor(k*g.length/units.length));g[idx].txt+=u});
+  const U=lines.map(lineUnits),N=notes.length,L=lines.length;
+  if(L>N){ // too few notes: one line per note group, crude
+    const per=Math.ceil(L/N);notes.forEach((n,k)=>{n.p=k;spread([n],U.slice(k*per,(k+1)*per).flat())});return true}
+  // Align lines to blocks of notes: line starts prefer pauses, block size ~ syllable count.
+  const gap=j=>j===0?3:Math.max(0,notes[j].t-(notes[j-1].t+notes[j-1].d));
+  const pen=new Float64Array(N+1);for(let j=0;j<N;j++)pen[j+1]=pen[j]+(j>0?Math.max(0,gap(j)-0.8):0);
+  const dp=Array.from({length:L+1},()=>new Float64Array(N+1).fill(1e18)),bk=Array.from({length:L+1},()=>new Int32Array(N+1));
+  dp[0][0]=0;
+  for(let k=1;k<=L;k++){
+    const c=Math.max(1,U[k-1].length),maxLen=Math.min(N,3*c+8);
+    for(let b=k;b<=N-(L-k);b++){
+      let best=1e18,ba=-1;
+      for(let len=1;len<=maxLen&&b-len>=k-1;len++){
+        const a=b-len,prev=dp[k-1][a];if(prev>=1e17)continue;
+        const cost=prev+Math.abs(Math.log(len/c))-1.5*Math.min(gap(a),2)+(pen[b]-pen[a+1]);
+        if(cost<best){best=cost;ba=a}
+      }
+      dp[k][b]=best;bk[k][b]=ba;
+    }
   }
+  if(dp[L][N]>=1e17)return false;
+  let b=N;
+  for(let k=L;k>=1;k--){const a=bk[k][b];const g=notes.slice(a,b);g.forEach(n=>n.p=k-1);spread(g,U[k-1]);b=a}
   return true;
 }
 function buildFromMidi(midi,ti,pasted){
@@ -573,10 +586,10 @@ document.addEventListener('click',async e=>{
   }
   const ly=e.target.closest('[data-lyr]');
   if(ly){const s=songs.find(x=>x.id===ly.dataset.lyr);const box=$('ly-'+s.id);box.hidden=!box.hidden;
-    if(!box.hidden){const ta=$('lyt-'+s.id);const byP={};s.notes.forEach(n=>{byP[n.p]=(byP[n.p]||'')+n.txt});ta.value=Object.keys(byP).sort((a,b)=>a-b).map(k=>disp(byP[k]).trim()).filter(Boolean).join('\n');ta.focus()}return}
+    if(!box.hidden){const ta=$('lyt-'+s.id);if(s.lyrics){ta.value=s.lyrics;ta.focus();return}const byP={};s.notes.forEach(n=>{byP[n.p]=(byP[n.p]||'')+n.txt});ta.value=Object.keys(byP).sort((a,b)=>a-b).map(k=>disp(byP[k]).trim()).filter(Boolean).join('\n');ta.focus()}return}
   const lsv=e.target.closest('[data-lysave]');
   if(lsv){const s=songs.find(x=>x.id===lsv.dataset.lysave);const txt=$('lyt-'+s.id).value;
-    if(txt.trim()){distributeLyrics(s.notes,txt);s.approx=true}else{s.notes.forEach(n=>n.txt='')}
+    if(txt.trim()){distributeLyrics(s.notes,txt);s.approx=true;s.lyrics=txt}else{s.notes.forEach(n=>n.txt='');s.lyrics=''}
     try{await DB.put('songs',s.id,s);toast('Text uložený')}catch(err){toast('Uloženie zlyhalo')}
     if(S&&S.song&&S.song.id===s.id)S.phShown=-2;
     renderSongs();return}
@@ -623,12 +636,20 @@ $('impPack').onchange=async e=>{
     const d=JSON.parse(await f.text());
     if(!d||d.kind!=='spevnik-song'||!Array.isArray(d.notes)||!d.audio)throw new Error('nie je to pieseň pre Spevník');
     const bin=atob(d.audio.b64),ab=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)ab[i]=bin.charCodeAt(i);
-    const id=Date.now().toString(36);
+    const old=songs.find(x=>x.title===(d.title||'Bez názvu'));
+    const id=old?old.id:Date.now().toString(36);
     const song={id,title:d.title||'Bez názvu',artist:d.artist||'',notes:d.notes.map(n=>({t:+n.t,d:+n.d,m:+n.m,kind:n.kind||'n',txt:String(n.txt||''),p:+n.p||0})),approx:false,shift:null,offset:0,best:0,takes:0,created:Date.now()};
+    if(old){
+      let lyr=old.lyrics;
+      if(!lyr&&old.notes.some(n=>n.txt.trim())){const byP={};old.notes.forEach(n=>{byP[n.p]=(byP[n.p]||'')+n.txt});lyr=Object.keys(byP).sort((a,b)=>a-b).map(k=>disp(byP[k]).trim()).filter(Boolean).join('\n')}
+      if(lyr){distributeLyrics(song.notes,lyr);song.lyrics=lyr;song.approx=true}
+      Object.assign(song,{best:old.best||0,takes:old.takes||0,shift:old.shift??null,created:old.created});
+      songs=songs.filter(x=>x.id!==id);
+    }
     await DB.put('audio',id,{type:d.audio.type||'audio/mp4',buf:ab.buffer});
     await DB.put('songs',id,song);songs.push(song);
     try{navigator.storage?.persist?.()}catch(err){}
-    e.target.value='';renderSongs();toast('Pridané: '+song.title);
+    e.target.value='';renderSongs();toast((old?'Aktualizované: ':'Pridané: ')+song.title);
   }catch(err){$('impErr').textContent='Súbor sa nedá načítať: '+err.message}
 };
 let lyrT;$('impLyr').oninput=()=>{clearTimeout(lyrT);lyrT=setTimeout(impPreview,400)};
