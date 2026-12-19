@@ -195,6 +195,7 @@ input[type=checkbox]{width:24px;height:24px}
     <p></p>
     <button class="ghost" id="bWipe">Vymazať pokrok</button> <span id="wipeQ"></span>
   </div>
+  <p class="small mut" id="ver" style="text-align:center"></p>
 </section>
 
 </main>
@@ -518,7 +519,8 @@ const DB={db:null,
   all(s){return this.req(s,'readonly',o=>o.getAll())}
 };
 let songs=[],profile=newProfile(),takes=[];
-let settings={lat:120,tol:60,fold:true,noHp:false,gate:6,skip:true,vol:2};
+const APP_VERSION='19.12. – verzia 8';
+let settings={lat:120,tol:60,fold:true,noHp:false,gate:6,skip:true,vol:3};
 let storageOK=true;
 const saveKV=(k,v)=>DB.put('kv',k,v).catch(()=>banner('Ukladanie zlyhalo – pokrok sa neuloží.'));
 const saveProfile=()=>saveKV('profile',profile);
@@ -1119,7 +1121,8 @@ $('bWipe').onclick=()=>{
     takes=(await DB.get('kv','takes'))||[];
     settings={...settings,...((await DB.get('kv','settings'))||{})};
   }catch(e){storageOK=false;banner('Tento prehliadač neukladá dáta (súkromný režim?). Pokrok sa po zatvorení stratí.')}
-  $('oVol').value=String(settings.vol||2);
+  if(!settings.vol3){settings.vol=Math.max(settings.vol||0,3);settings.vol3=true;saveSettings()}
+  $('oVol').value=String(settings.vol);$('ver').textContent='Spevník '+APP_VERSION;
   if(!window.isSecureContext)banner('Stránka nie je cez https – mikrofón nebude fungovať.');
   show(location.hash.slice(1)||'piesne');
 })();
