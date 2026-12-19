@@ -129,6 +129,7 @@ label{display:block;font-size:14px;color:var(--mut);margin:10px 0 4px}
   <div class="opts" id="pOpts">
     <select id="oOct" aria-label="Oktáva"><option value="auto">Oktáva: auto</option><option value="-1">Oktáva −1</option><option value="0">Oktáva 0</option><option value="1">Oktáva +1</option></select>
     <select id="oRate" aria-label="Rýchlosť"><option value="1">Rýchlosť 100 %</option><option value="0.9">90 %</option><option value="0.8">80 %</option><option value="0.7">70 %</option></select>
+    <select id="oVol" aria-label="Hlasitosť hudby"><option value="1">Hlasitosť 100 %</option><option value="2">200 %</option><option value="3">300 %</option><option value="4">400 %</option></select>
     <button id="oLoop" title="Opakovať aktuálny verš">Opakuj verš</button>
     <button id="oEarly" aria-label="Noty skôr">Noty −0,1 s</button>
     <button id="oLate" aria-label="Noty neskôr">Noty +0,1 s</button>
@@ -522,7 +523,7 @@ const DB={db:null,
   all(s){return this.req(s,'readonly',o=>o.getAll())}
 };
 let songs=[],profile=newProfile(),takes=[];
-let settings={lat:120,tol:60,fold:true,noHp:false,gate:6,skip:true};
+let settings={lat:120,tol:60,fold:true,noHp:false,gate:6,skip:true,vol:2};
 let storageOK=true;
 const saveKV=(k,v)=>DB.put('kv',k,v).catch(()=>banner('Ukladanie zlyhalo – pokrok sa neuloží.'));
 const saveProfile=()=>saveKV('profile',profile);
@@ -672,16 +673,28 @@ $('impSave').onclick=async()=>{
 
 // ---------- audio engine ----------
 let actx=null,mic=null,an=null,abuf=null,yin=null,au=null,auURL=null,rec=null,recChunks=[],wake=null,raf=0;
+let master=null,auSrc=null;
+function setSession(t){try{if(navigator.audioSession)navigator.audioSession.type=t}catch(e){}}
 async function ensureAudio(){
   if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();
   if(actx.state!=='running')await actx.resume();
+  if(!master){
+    const lim=actx.createDynamicsCompressor();
+    lim.threshold.value=-6;lim.knee.value=6;lim.ratio.value=12;lim.attack.value=0.003;lim.release.value=0.2;
+    master=actx.createGain();master.gain.value=settings.vol||2;master.connect(lim).connect(actx.destination);
+  }
+}
+function routeSong(){ // send the song through our gain so it can be made louder than 100 %
+  if(au&&!auSrc&&actx){try{auSrc=actx.createMediaElementSource(au);auSrc.connect(master)}catch(e){}}
 }
 async function ensureMic(){
   if(mic&&mic.getAudioTracks().some(t=>t.readyState==='live'))return;
   if(!navigator.mediaDevices?.getUserMedia)throw new Error('Prehliadač tu nepustí mikrofón. Appka musí bežať cez https.');
+  setSession('play-and-record');
   mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:settings.noHp,noiseSuppression:false,autoGainControl:false}});
   const src=actx.createMediaStreamSource(mic);an=actx.createAnalyser();an.fftSize=2048;src.connect(an);
   abuf=new Float32Array(2048);yin=makeYin(actx.sampleRate);
+  setSession('play-and-record'); // re-apply after capture starts: nudges iOS back to the loudspeaker
 }
 function dropMic(){if(mic){mic.getTracks().forEach(t=>t.stop());mic=null}}
 const gateVal=()=>0.03*Math.pow(0.6,settings.gate);  // 1..10 -> ~0.018..0.0002
@@ -738,6 +751,7 @@ async function startSession(){
   try{if(window.MediaRecorder){rec=new MediaRecorder(mic);rec.ondataavailable=e=>{if(e.data.size)recChunks.push(e.data)};rec.start(1000)}}catch(e){rec=null}
   try{wake=await navigator.wakeLock?.request('screen')}catch(e){wake=null}
   if(S.type==='song'){
+    routeSong();au.volume=1;
     au.playbackRate=+$('oRate').value;
     let st=S.resumeAt??0;
     if(S.resumeAt==null&&settings.skip&&S.first>6)st=S.first-3;
@@ -749,7 +763,7 @@ async function startSession(){
       const o=actx.createOscillator(),g=actx.createGain(),a=S.t0+n.t,b=a+n.d;
       o.type='triangle';o.frequency.value=midi2hz(n.m);
       g.gain.setValueAtTime(0,a);g.gain.linearRampToValueAtTime(0.3,a+0.03);g.gain.setValueAtTime(0.3,b-0.06);g.gain.linearRampToValueAtTime(0,b);
-      o.connect(g).connect(actx.destination);o.start(a);o.stop(b+0.02);S.oscs.push(o);
+      o.connect(g).connect(master);o.start(a);o.stop(b+0.02);S.oscs.push(o);
     }
   }
   S.playing=true;$('bPlay').textContent='Stop';
@@ -1011,6 +1025,7 @@ $('bRestart').onclick=()=>{if(!S)return;stopSession();const o=S;S=newSession({ty
 $('bCar').onclick=async()=>{if(!S)return;if(!S.playing)await startSession();if(S.playing)$('car').classList.add('on')};
 $('carStop').onclick=()=>finish();
 $('oRate').onchange=()=>{if(au)au.playbackRate=+$('oRate').value};
+$('oVol').onchange=()=>{settings.vol=+$('oVol').value;if(master)master.gain.value=settings.vol;saveSettings()};
 $('oOct').onchange=()=>{if(!S||S.type!=='song')return;const v=$('oOct').value;S.song.shift=v==='auto'?null:+v;S.shift=shiftFor(S.song);
   const st=songStats(S.notes);S.lo=st.lo+12*S.shift-3;S.hi=st.hi+12*S.shift+3;if(S.hi-S.lo<14){const c=(S.hi+S.lo)/2;S.lo=Math.floor(c-7);S.hi=Math.ceil(c+7)}
   S.phShown=-2;S.phTop=null;DB.put('songs',S.song.id,S.song).catch(()=>{});if(!S.playing)drawIdle()};
@@ -1113,6 +1128,7 @@ $('bWipe').onclick=()=>{
     takes=(await DB.get('kv','takes'))||[];
     settings={...settings,...((await DB.get('kv','settings'))||{})};
   }catch(e){storageOK=false;banner('Tento prehliadač neukladá dáta (súkromný režim?). Pokrok sa po zatvorení stratí.')}
+  $('oVol').value=String(settings.vol||2);
   if(!window.isSecureContext)banner('Stránka nie je cez https – mikrofón nebude fungovať.');
   show(location.hash.slice(1)||'piesne');
 })();
