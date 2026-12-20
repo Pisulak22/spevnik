@@ -575,7 +575,7 @@ const DB={db:null,
   all(s){return this.req(s,'readonly',o=>o.getAll())}
 };
 let songs=[],profile=newProfile(),takes=[];
-const APP_VERSION='20.12. – verzia 12';
+const APP_VERSION='20.12. – verzia 15';
 let settings={lat:120,tol:60,fold:true,noHp:false,gate:6,skip:true,vol:3};
 let storageOK=true;
 const saveKV=(k,v)=>DB.put('kv',k,v).catch(()=>banner('Ukladanie zlyhalo – pokrok sa neuloží.'));
@@ -1182,8 +1182,8 @@ $('bWipe').onclick=()=>{
 };
 
 // ---------- piano ----------
-const PN={song:null,notes:[],steps:[],si:0,t:0,view:0,playing:false,raf:0,key:0,samples:{},loading:null,heard:[],flash:0,tapped:new Map(),an:null,fbuf:null,lastE:[]};
-const pnCv=$('pnCv'),pcx=pnCv.getContext('2d');
+window.__PN=null;const PN={got:new Set(),done:new Set(),down:new Set(),song:null,notes:[],steps:[],si:0,t:0,view:0,playing:false,raf:0,key:0,samples:{},loading:null,heard:[],flash:0,tapped:new Map(),an:null,fbuf:null,lastE:[]};
+window.__PN=PN;const pnCv=$('pnCv'),pcx=pnCv.getContext('2d');
 const SAMPLES=['C2','Ds2','Fs2','A2','C3','Ds3','Fs3','A3','C4','Ds4','Fs4','A4','C5','Ds5','Fs5','A5','C6','Ds6'];
 const sMidi=n=>({C:0,Ds:3,Fs:6,A:9}[n.slice(0,-1)]+12*(+n.slice(-1)+1));
 function pnLoadSamples(){
@@ -1214,7 +1214,7 @@ function pnLoad(id){
   PN.steps=[];for(const n of PN.notes){const st=PN.steps[PN.steps.length-1];if(st&&n.t-st.t<0.06)st.ns.push(n);else PN.steps.push({t:n.t,ns:[n]})}
   let lo=Math.min(...PN.notes.map(n=>n.m)),hi=Math.max(...PN.notes.map(n=>n.m));
   while(isBlack(lo))lo--;while(isBlack(hi))hi++;PN.lo=lo;PN.hi=hi;
-  PN.si=0;PN.t=PN.view=(PN.steps[0]?.t??0)-1.5;pnInfo();pnDraw();
+  PN.si=0;PN.done=new Set();PN.t=PN.view=(PN.steps[0]?.t??0)-2;pnInfo();pnDraw();
 }
 const isBlack=m=>[1,3,6,8,10].includes(((m%12)+12)%12);
 function keyGeom(W){
@@ -1240,22 +1240,23 @@ function pnDraw(){
   pcx.clearRect(0,0,W,H);if(!PN.song){pcx.fillStyle='#b4abd9';pcx.font=`${15*dpr}px Rubik,sans-serif`;pcx.fillText('Pridaj pieseň s klavírom od Clauda.',16*dpr,30*dpr);return}
   const kbH=Math.min(H*0.24,120*dpr),kbTop=H-kbH,pos=keyGeom(W),pps=(kbTop)/3.5,tv=PN.view;
   const cur=PN.steps[PN.si],need=new Set(PN.mode==='wait'&&cur?cur.ns.map(n=>n.m):[]);
+  const hold=new Set(PN.notes.filter(n=>n.t<=tv+0.01&&tv<n.t+n.d&&!(cur&&cur.ns.includes(n))).map(n=>n.m)); // notes you should be holding now
   // guide lines at C
   for(let m=PN.lo;m<=PN.hi;m++)if(((m%12)+12)%12===0&&pos[m]){pcx.fillStyle='rgba(180,171,217,.12)';pcx.fillRect(pos[m].x,0,1*dpr,kbTop)}
   pcx.font=`600 ${11*dpr}px Rubik,sans-serif`;pcx.textAlign='center';pcx.textBaseline='bottom';
   for(const n of PN.notes){
     const yb=kbTop-(n.t-tv)*pps,yt=yb-Math.max(6*dpr,n.d*pps);if(yb<0||yt>kbTop)continue;const k=pos[n.m];if(!k)continue;
-    const isCur=cur&&cur.ns.includes(n)&&PN.mode==='wait',past=PN.mode==='wait'?(PN.steps.findIndex(s=>s.ns.includes(n))<PN.si):n.t+n.d<tv;
-    pcx.fillStyle=past?'rgba(120,110,170,.35)':isCur?'#ffc24d':n.hand==='r'?'#3ddc97':'#5aa9ff';
+    const isCur=cur&&cur.ns.includes(n)&&PN.mode==='wait',sounding=n.t<=tv+0.01&&tv<n.t+n.d,past=n.t+n.d<=tv;
+    pcx.fillStyle=past?'rgba(120,110,170,.35)':sounding&&!isCur?'#7dffb9':isCur?'#ffc24d':n.hand==='r'?'#3ddc97':'#5aa9ff';
     const x=k.x+1.5*dpr,w=k.w-3*dpr;pcx.beginPath();pcx.roundRect?pcx.roundRect(x,Math.max(0,yt),w,Math.min(kbTop,yb)-Math.max(0,yt),4*dpr):pcx.rect(x,Math.max(0,yt),w,Math.min(kbTop,yb)-Math.max(0,yt));pcx.fill();
     if(w>14*dpr&&yb-yt>14*dpr&&yb<=kbTop){pcx.fillStyle='#120d24';pcx.fillText(NN[((n.m%12)+12)%12],k.x+k.w/2,Math.min(kbTop,yb)-2*dpr)}
   }
   // keyboard
   const now=performance.now();
   for(const pass of [false,true])for(let m=PN.lo;m<=PN.hi;m++){const k=pos[m];if(!k||k.b!==pass)continue;
-    const tapped=(PN.tapped.get(m)||0)>now-250,heard=PN.heard.includes(m),nd=need.has(m);
+    const tapped=PN.down.has(m)||(PN.tapped.get(m)||0)>now-250,heard=PN.heard.includes(m),nd=need.has(m)||hold.has(m);
     const h=k.b?kbH*0.62:kbH;
-    pcx.fillStyle=tapped||heard?(nd?'#3ddc97':'#ff6b4a'):nd?'#ffc24d':k.b?'#1d1830':'#f4f1ff';
+    pcx.fillStyle=(tapped||heard)&&nd?'#3ddc97':tapped?'#b4abd9':nd?'#ffc24d':k.b?'#1d1830':'#f4f1ff';
     pcx.fillRect(k.x+(k.b?0:0.5*dpr),kbTop,k.w-(k.b?0:1*dpr),h);
     if(!k.b&&((m%12)+12)%12===0){pcx.fillStyle='#6c6390';pcx.font=`${10*dpr}px Rubik,sans-serif`;pcx.fillText('C'+(Math.floor(m/12)-1),k.x+k.w/2,H-3*dpr)}
   }
@@ -1265,16 +1266,31 @@ function pnDraw(){
 // listening to a real piano: are all expected notes sounding, after a fresh attack?
 function pnListen(){
   if(!PN.an)return [];
-  PN.an.getFloatFrequencyData(PN.fbuf);
-  const sr=actx.sampleRate,N=PN.an.fftSize,bin=f=>f*N/sr,F=PN.fbuf;
-  const mag=i=>Math.pow(10,F[Math.round(i)]/20);
-  const peak=(f)=>{const b=bin(f),r=Math.max(1,b*0.03);let mx=0;for(let i=Math.floor(b-r);i<=Math.ceil(b+r);i++)if(i>0&&i<F.length)mx=Math.max(mx,mag(i));return mx};
+  PN.an.getFloatFrequencyData(PN.fbuf);PN.an2.getFloatFrequencyData(PN.fbuf2);
+  const sr=actx.sampleRate;
+  // two resolutions: fast spectrum for the right hand, finer (slower) one for low notes
+  const mk=(F,N)=>{const bin=f=>f*N/sr,mag=i=>Math.pow(10,F[i]/20);return f=>{const b=Math.round(bin(f));let mx=0;for(let i=b-1;i<=b+1;i++)if(i>0&&i<F.length)mx=Math.max(mx,mag(i));return mx}};
+  const pk1=mk(PN.fbuf,PN.an.fftSize),pk2=mk(PN.fbuf2,PN.an2.fftSize);
+  let peak=pk1;
+  const N=PN.an.fftSize,bin=f=>f*N/sr,F=PN.fbuf,mag=i=>Math.pow(10,F[i]/20);
   let tot=0;for(let i=Math.floor(bin(55));i<bin(4000);i++)tot+=mag(i);
   const E=10*Math.log10(tot+1e-12);PN.lastE.push([performance.now(),E]);while(PN.lastE.length&&PN.lastE[0][0]<performance.now()-700)PN.lastE.shift();
-  const sal=m=>{const f=midi2hz(m);let s=0;for(let h=1;h<=4;h++)s+=peak(f*h)/h;return s/(tot/200+1e-9)};
-  const heard=[];for(let m=PN.lo;m<=PN.hi;m++){const v=sal(m);if(v>1.2&&v>sal(m-1)*1.4&&v>sal(m+1)*1.4)heard.push(m)}
+  // room noise floor: follows quiet moments quickly, rises slowly
+  PN.floor=PN.floor==null||E<PN.floor?E:PN.floor+0.03;
+  const loud=E>PN.floor+12;
+  const sal=m=>{const f=midi2hz(m),pk=m<60?pk2:pk1;let s=0;for(let h=(m<55?2:1);h<=5;h++)s+=pk(f*h)/(m<55?h-1:h);return s/(tot/200+1e-9)};
+  PN.sc=PN.sc||{};const need=new Set(PN.watch||[]);
+  for(let m=PN.lo;m<=PN.hi;m++){
+    const v=loud?sal(m):0;let on=false;
+    if(v>1.2){const nb=[m-1,m+1].filter(x=>!need.has(x)).map(sal);on=nb.every(x=>v>x*(need.has(m)?1.3:1.5))}
+    PN.sc[m]=(PN.sc[m]||0)*0.5+(on?1:0)}
+  const heard=[];for(let m=PN.lo;m<=PN.hi;m++)if(PN.sc[m]>=1.25)heard.push(m);
+  // per-key loudness history, to see a fresh key press even right after the previous note
+  const tn=performance.now();PN.amp=PN.amp||{};
+  for(const m of PN.watch||[]){const f=midi2hz(m),pk=m<60?pk2:pk1;let a=0;for(let h=1;h<=4;h++)a+=pk(f*h)/h;const L=PN.amp[m]=PN.amp[m]||[];L.push([tn,a]);while(L.length&&L[0][0]<tn-350)L.shift()}
   return heard;
 }
+function pnOnset(m){const L=PN.amp?.[m];if(!L||L.length<3)return false;const a=L[L.length-1][1],mn=Math.min(...L.map(x=>x[1])),mx=Math.max(...L.map(x=>x[1]));return a>=mx*0.6&&mx>mn*2}
 function pnAttack(){const L=PN.lastE;if(L.length<4)return false;const mx=Math.max(...L.slice(-6).map(x=>x[1])),mn=Math.min(...L.map(x=>x[1]));return mx-mn>8}
 function pnTick(){
   if(!PN.playing)return;
@@ -1284,14 +1300,19 @@ function pnTick(){
     while(PN.si<PN.steps.length&&PN.steps[PN.si].t<=PN.t+0.15){const st=PN.steps[PN.si];const when=PN.t0+(st.t-PN.t0song)/tempo;for(const n of st.ns)pnSound(n.m,Math.max(actx.currentTime,when),n.d/tempo,n.hand==='r'?0.55:0.4);PN.si++}
     if(PN.si>=PN.steps.length&&PN.t>PN.steps[PN.steps.length-1].t+3){pnStop();toast('Koniec');}
   }else{
-    const st=PN.steps[PN.si];
-    PN.view+=(((st?.t??PN.view)-0.25)-PN.view)*0.12;
+    const st=PN.steps[PN.si],dt=Math.min(0.1,(now-(PN.lastNow||now))/1000);PN.lastNow=now;
+    const tempo=+$('pnTempo').value;
+    if(st&&PN.view<st.t)PN.view=Math.min(st.t,PN.view+dt*tempo);
     PN.heard=pnListen();
-    if(st){
+    const ready=st&&PN.view>=st.t-0.35;
+    if(ready){
       const need=st.ns.map(n=>n.m);
       const tapOk=need.every(m=>(PN.tapped.get(m)||0)>PN.stepStart);
-      const micOk=need.every(m=>PN.heard.includes(m))&&(PN.attackSeen||(PN.attackSeen=pnAttack()));
-      if(tapOk||micOk){PN.flash=now+180;PN.si++;PN.stepStart=now;PN.attackSeen=false;PN.lastE=[];pnInfo();
+      PN.watch=need;
+      for(const m of need)if(PN.heard.includes(m)&&pnOnset(m))PN.got.add(m);
+      const okN=need.filter(m=>PN.got.has(m)&&PN.heard.includes(m)).length;
+      const micOk=okN>=(need.length>=3?need.length-1:need.length); // a 3-note chord passes with 2 clearly heard
+      if(tapOk||micOk){PN.flash=now+180;PN.done.add(PN.si);PN.si++;PN.got=new Set();PN.amp={};PN.stepStart=now;PN.attackSeen=false;PN.lastE=[];pnInfo();
         if(PN.si>=PN.steps.length){pnStop();toast('Celá pieseň zahraná!')}}
     }
   }
@@ -1302,15 +1323,15 @@ async function pnStart(){
   await ensureAudio();pnLoadSamples();
   PN.mode=$('pnMode').value;
   if(PN.mode==='wait'){
-    try{await ensureMic();if(!PN.an){const src=actx.createMediaStreamSource(mic);PN.an=actx.createAnalyser();PN.an.fftSize=16384;PN.an.smoothingTimeConstant=0;src.connect(PN.an);PN.fbuf=new Float32Array(PN.an.frequencyBinCount)}}
+    try{await ensureMic();if(!PN.an){const src=actx.createMediaStreamSource(mic);PN.an=actx.createAnalyser();PN.an.fftSize=8192;PN.an.smoothingTimeConstant=0;src.connect(PN.an);PN.fbuf=new Float32Array(PN.an.frequencyBinCount);PN.an2=actx.createAnalyser();PN.an2.fftSize=16384;PN.an2.smoothingTimeConstant=0;src.connect(PN.an2);PN.fbuf2=new Float32Array(PN.an2.frequencyBinCount)}}
     catch(e){$('pnMsg').textContent='Mikrofón nefunguje – môžeš ťukať na klávesy na obrazovke.'}
-    PN.stepStart=performance.now();PN.attackSeen=false;
+    PN.stepStart=performance.now();PN.attackSeen=false;PN.got=new Set();
   }else{await PN.loading;const st=PN.steps[PN.si];PN.t0song=(st?st.t:0)-1;PN.t0=actx.currentTime;PN.t=PN.t0song}
   try{wake=await navigator.wakeLock?.request('screen')}catch(e){}
   PN.playing=true;$('pnGo').textContent='Stop';cancelAnimationFrame(PN.raf);PN.raf=requestAnimationFrame(pnTick);
 }
 function pnStop(){if(!PN.playing)return;PN.playing=false;cancelAnimationFrame(PN.raf);$('pnGo').textContent='Štart';try{wake?.release()}catch(e){}PN.heard=[];pnDraw()}
-function pnStep(d){PN.si=Math.max(0,Math.min(PN.steps.length-1,PN.si+d));PN.view=PN.t=PN.steps[PN.si].t-0.25;PN.stepStart=performance.now();PN.attackSeen=false;pnInfo();pnDraw();
+function pnStep(d){PN.si=Math.max(0,Math.min(PN.steps.length-1,PN.si+d));PN.view=PN.t=PN.steps[PN.si].t-0.6;PN.stepStart=performance.now();PN.attackSeen=false;pnInfo();pnDraw();
   if(!PN.playing&&actx&&master){pnLoadSamples().then(()=>PN.steps[PN.si].ns.forEach(n=>pnSound(n.m,0,0.8,0.5)))}}
 $('pnGo').onclick=pnStart;$('pnPrev').onclick=()=>pnStep(-1);$('pnNext').onclick=()=>pnStep(1);
 $('pnSong').onchange=e=>pnLoad(e.target.value);
@@ -1322,8 +1343,9 @@ pnCv.addEventListener('pointerdown',async e=>{
   if(y<kbTop)return;const pos=keyGeom(pnCv.width);let hit=null;
   for(const m in pos){const k=pos[m];if(k.b&&x>=k.x&&x<=k.x+k.w&&y<=kbTop+kbH*0.62){hit=+m;break}}
   if(hit==null)for(const m in pos){const k=pos[m];if(!k.b&&x>=k.x&&x<=k.x+k.w){hit=+m;break}}
-  if(hit!=null){PN.tapped.set(hit,performance.now());pnSound(hit,0,0.8,0.5);if(!PN.playing)pnDraw()}
+  if(hit!=null){PN.tapped.set(hit,performance.now());PN.down.add(hit);PN.lastHit=hit;pnSound(hit,0,0.8,0.5);if(!PN.playing)pnDraw()}
 });
+for(const ev of ['pointerup','pointercancel','pointerleave'])pnCv.addEventListener(ev,()=>{PN.down.clear();if(!PN.playing)pnDraw()});
 new ResizeObserver(()=>{if(!PN.playing)pnDraw()}).observe(pnCv);
 
 // ---------- boot ----------
